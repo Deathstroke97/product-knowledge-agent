@@ -74,7 +74,7 @@ def _build_filter(domain=None):
     return Filter(must=must) if must else None
 
 
-# --- retrieval: hybrid (dense + BM25, слияние RRF) по умолчанию — победитель A/B (ADR-020) ---
+# --- retrieval: hybrid (dense + BM25, слияние RRF) по умолчанию (ADR-020) ---
 RETRIEVAL_MODE = os.getenv("RETRIEVAL_MODE", "hybrid")  # hybrid | dense
 RRF_C = 60
 _TOKEN = re.compile(r"[a-zа-яё0-9]+", re.IGNORECASE)

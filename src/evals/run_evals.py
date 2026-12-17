@@ -24,10 +24,11 @@ from src.agent.prompts import PROMPT_VERSIONS
 from src.evals.golden import load_golden, positives
 from src.evals.judge import judge_honesty, judge_qa
 from src.evals.retrieval import Retriever, eval_retrieval
+from src.evals.routing import eval_routing
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 EVALS_MD = PROJECT_ROOT / "EVALS.md"
-ANSWER_EVAL_MODE = "hybrid"  # как в задеплоенном MCP (победитель A/B, ADR-020)
+ANSWER_EVAL_MODE = "hybrid"  # как по умолчанию в MCP-сервере (ADR-020)
 
 
 async def _synthesize(llm, retriever, question, sys_prompt):
@@ -66,7 +67,7 @@ async def honesty(retriever, items, sys_prompt):
     return {"n": n, "honesty": ok / n, "rows": rows}
 
 
-def _md(ret_dense, ret_hybrid, qa, hon, prompt_ver, n_neg):
+def _md(ret_dense, ret_hybrid, qa, hon, prompt_ver, n_neg, routing):
     L = [f"# EVALS — Product Knowledge Agent", "",
          f"> Автопрогон `src/evals/run_evals.py` от {date.today().isoformat()}. "
          f"Golden: см. `evals/questions.md` (парсится `golden.py`).", "",
@@ -90,6 +91,12 @@ def _md(ret_dense, ret_hybrid, qa, hon, prompt_ver, n_neg):
         L += ["## 3. Honesty на scope/negative", "",
               f"Доля корректных отказов (не выдумал) — n={hon['n']}: "
               f"**{hon['honesty']*100:.0f}%**.", ""]
+    if routing:
+        L += ["## 4. Маршрутизация", "",
+              f"Верный класс (knowledge / scope / meta), n={routing['n']}: "
+              f"**{routing['accuracy']*100:.0f}%**.", ""]
+        L += [f"- ожидался `{e}`, выбран `{g}`: {q}" for q, e, g in routing["errors"]]
+        L += [""] if routing["errors"] else []
     L += ["## Методология", "",
           f"- Golden: {ret_dense['n']} позитивных + {n_neg} scope/negative, голосом нетехнического пользователя.",
           "- Retrieval recall — детерминированная метрика по page_id.",
@@ -118,7 +125,7 @@ async def main():
         print(f"  {r['mode']:7} recall@1={r['recall@1']:.3f} recall@3={r['recall@3']:.3f} "
               f"recall@5={r['recall@5']:.3f} mrr={r['mrr']:.3f}")
 
-    qa = hon = None
+    qa = hon = routing = None
     if not retrieval_only:
         retriever = Retriever()
         sample = pos[:limit] if limit else pos
@@ -129,10 +136,12 @@ async def main():
         print(f"\n== Honesty on {len(neg)} scope/negative ==")
         hon = await honesty(retriever, neg, sys_prompt)
         print(f"  honesty={hon['honesty']*100:.0f}%")
+        routing = await eval_routing()
+        print(f"\n== Routing == accuracy={routing['accuracy']:.3f} {routing['errors']}")
 
     # EVALS.md перегенерируется только для текущей (v3) версии — не затираем историю v2
     if prompt_ver == "v3" or retrieval_only:
-        EVALS_MD.write_text(_md(ret_dense, ret_hybrid, qa, hon, prompt_ver, len(neg)), encoding="utf-8")
+        EVALS_MD.write_text(_md(ret_dense, ret_hybrid, qa, hon, prompt_ver, len(neg), routing), encoding="utf-8")
         print(f"\nНаписан {EVALS_MD.relative_to(PROJECT_ROOT)}")
     else:
         print(f"\n(prompt={prompt_ver}: EVALS.md не перезаписан — это сравнительный прогон)")
